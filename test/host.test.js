@@ -57,6 +57,20 @@ test("real Magpie host loads the local package and exposes legacy OAuth login wi
   const providers = await rpc("providers", {})
   assert.match(providers[0].icon, /^data:image\/svg\+xml;base64,/)
   assert.match(Buffer.from(providers[0].icon.split(",")[1], "base64").toString(), /<title>OpenAI<\/title>/)
+  // signed out: the config hook's static list is what the provider shows
+  const models = providers[0].models
+  assert.equal(models.length, 10)
+  assert.deepEqual(models.map((m) => m.id), [
+    "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra",
+    "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+  ])
+  const luna = models.find((m) => m.id === "gpt-6-luna")
+  assert.equal(luna.context, 272000)
+  assert.equal(luna.output, 0)
+  assert.equal(luna.reasoning, true)
+  assert.equal(luna.image, true)
+  assert.deepEqual(luna.variants, ["low", "medium", "high", "xhigh", "max"])
+  assert.deepEqual(models.find((m) => m.id === "gpt-6.2-sol").variants, ["low", "medium", "high", "xhigh", "max", "ultra"])
   const flow = await rpc("authorize", { provider: "openai-codex-legacy", method: 0 })
   assert.equal(flow.method, "code")
   assert.equal(new URL(flow.url).origin, "https://auth.openai.com")

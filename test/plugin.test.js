@@ -184,6 +184,36 @@ test("OpenCode fallback refresh is serialized for concurrent requests", async (t
   assert.equal(current.refresh, "rotated")
 })
 
+test("empty config gets the current static list, and a signed-out account keeps it", async () => {
+  const plugin = await OpenAICodexLegacyPlugin({ client: {} })
+  const cfg = { provider: {} }
+  await plugin.config(cfg)
+  const provider = cfg.provider[plugin.auth.provider]
+  const models = provider.models
+  assert.deepEqual(Object.keys(models), [
+    "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra",
+    "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+  ])
+  assert.equal(models["gpt-6.2-sol"].name, "GPT-6.2-Sol")
+  assert.equal(models["gpt-6.2-sol"].limit.context, 500000)
+  assert.equal(models["gpt-6-luna"].limit.context, 272000)
+  assert.deepEqual(Object.keys(models["gpt-6-luna"].variants), ["low", "medium", "high", "xhigh", "max"])
+  assert.deepEqual(models["gpt-6.2-sol"].variants.ultra, { reasoningEffort: "ultra" })
+  assert.equal(models["gpt-6.2-sol"].reasoning, true)
+  assert.deepEqual(models["gpt-6.2-sol"].modalities.input, ["text", "image"])
+  // max_output_tokens is null now: no fake output limit in the fallback
+  assert.equal(models["gpt-6.2-sol"].limit.output, undefined)
+  // a signed-out account's models hook gives the list it was handed, not a fetch
+  assert.equal(await plugin.provider.models(provider, { auth: { type: "api", key: "k" } }), provider.models)
+})
+
+test("config-provided models are kept over the static fallback", async () => {
+  const plugin = await OpenAICodexLegacyPlugin({ client: {} })
+  const cfg = { provider: { "openai-codex-legacy": { models: { mine: { name: "Mine" } } } } }
+  await plugin.config(cfg)
+  assert.deepEqual(Object.keys(cfg.provider[plugin.auth.provider].models), ["mine"])
+})
+
 test("plugin exposes two login methods without taking over built-in Codex; models use the signed-in account", async (t) => {
   const plugin = await OpenAICodexLegacyPlugin({ client: {} })
   const cfg = { provider: { codex: { name: "untouched" } } }
@@ -197,15 +227,21 @@ test("plugin exposes two login methods without taking over built-in Codex; model
   const previous = globalThis.fetch
   t.after(() => { globalThis.fetch = previous })
   globalThis.fetch = async (url, init) => {
-    assert.match(url, /\/codex\/models\?client_version=/)
+    const asked = new URL(url)
+    assert.equal(asked.pathname, "/backend-api/codex/models")
+    // the backend hides gpt-6.2-* below this client version
+    assert.equal(asked.searchParams.get("client_version"), "0.173.0")
     assert.equal(init.headers["chatgpt-account-id"], "account-1")
     return json({ models: [
-      { slug: "model-1", display_name: "One", visibility: "list", context_window: 1000, supported_reasoning_levels: [{ effort: "low" }] },
+      { slug: "model-1", display_name: "One", visibility: "list", context_window: 1000, max_output_tokens: null, supported_reasoning_levels: [{ effort: "low" }] },
       { slug: "hidden", visibility: "hide" },
     ] })
   }
+  // what the account lists replaces the static fallback, it is not merged
   const models = await plugin.provider.models({ models: {} }, { auth })
   assert.deepEqual(Object.keys(models), ["model-1"])
   assert.equal(models["model-1"].api.npm, "@ai-sdk/openai")
   assert.deepEqual(models["model-1"].variants, { low: { reasoningEffort: "low" } })
+  // a null max_output_tokens is unknown: no 0 limit is published
+  assert.equal(models["model-1"].limit.output, undefined)
 })
